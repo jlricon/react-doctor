@@ -263,7 +263,8 @@ describe("GitHub Action contract", () => {
             env: {
               ...GIT_TEST_ENV,
               INPUT_DIRECTORY: ".",
-              BASE_SHA: baseSha,
+              EVENT_BASE_SHA: baseSha,
+              PR_HEAD_SHA: runGit(originDirectory, "rev-parse", "pr"),
               CHANGED_FILES_FILE: changedFilesFile,
               RUNNER_TEMP: runnerTemp,
               GITHUB_OUTPUT: githubOutputFile,
@@ -280,6 +281,109 @@ describe("GitHub Action contract", () => {
         const githubOutput = fs.readFileSync(githubOutputFile, "utf8");
         expect(githubOutput).toContain("prefix=.");
         expect(githubOutput).not.toContain("path=");
+      } finally {
+        fs.rmSync(fixtureRoot, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  itOnPosix(
+    "uses a verified merge ref's first parent when the event base SHA is stale",
+    () => {
+      const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "react-doctor-action-merge-base-"));
+      try {
+        const originDirectory = path.join(fixtureRoot, "origin");
+        const checkoutDirectory = path.join(fixtureRoot, "checkout");
+        const runnerTemp = path.join(fixtureRoot, "runner-temp");
+        fs.mkdirSync(originDirectory);
+        fs.mkdirSync(checkoutDirectory);
+        fs.mkdirSync(runnerTemp);
+
+        runGit(originDirectory, "init", "--initial-branch=main");
+        fs.mkdirSync(path.join(originDirectory, "src"));
+        fs.writeFileSync(
+          path.join(originDirectory, "src", "app.tsx"),
+          "export const App = () => null;\n",
+        );
+        runGit(originDirectory, "add", ".");
+        runGit(originDirectory, "-c", "commit.gpgsign=false", "commit", "-m", "event base");
+        const eventBaseSha = runGit(originDirectory, "rev-parse", "HEAD");
+
+        runGit(originDirectory, "checkout", "-b", "pr");
+        fs.writeFileSync(
+          path.join(originDirectory, "src", "feature.tsx"),
+          "export const Feature = () => null;\n",
+        );
+        runGit(originDirectory, "add", ".");
+        runGit(originDirectory, "-c", "commit.gpgsign=false", "commit", "-m", "feature");
+        const pullRequestHeadSha = runGit(originDirectory, "rev-parse", "HEAD");
+
+        runGit(originDirectory, "checkout", "main");
+        fs.writeFileSync(
+          path.join(originDirectory, "src", "main-only.tsx"),
+          "export const MainOnly = () => null;\n",
+        );
+        runGit(originDirectory, "add", ".");
+        runGit(originDirectory, "-c", "commit.gpgsign=false", "commit", "-m", "advance main");
+        const mergeParentSha = runGit(originDirectory, "rev-parse", "HEAD");
+        runGit(
+          originDirectory,
+          "-c",
+          "commit.gpgsign=false",
+          "merge",
+          "--no-ff",
+          "pr",
+          "-m",
+          "merge pr into current main",
+        );
+        runGit(originDirectory, "update-ref", "refs/pull/1/merge", "HEAD");
+
+        runGit(checkoutDirectory, "clone", pathToFileURL(originDirectory).href, ".");
+        runGit(
+          checkoutDirectory,
+          "fetch",
+          "origin",
+          "+refs/pull/1/merge:refs/remotes/pull/1/merge",
+        );
+        runGit(checkoutDirectory, "checkout", "--detach", "refs/remotes/pull/1/merge");
+
+        const changedFilesFile = path.join(runnerTemp, "react-doctor-changed-files.txt");
+        const githubOutputFile = path.join(runnerTemp, "github-output.txt");
+        fs.writeFileSync(githubOutputFile, "");
+        execFileSync(
+          "bash",
+          [
+            "--noprofile",
+            "--norc",
+            "-e",
+            "-o",
+            "pipefail",
+            "-c",
+            extractBaseStepScript(readActionYaml()),
+          ],
+          {
+            cwd: checkoutDirectory,
+            encoding: "utf8",
+            env: {
+              ...GIT_TEST_ENV,
+              INPUT_DIRECTORY: ".",
+              EVENT_BASE_SHA: eventBaseSha,
+              PR_HEAD_SHA: pullRequestHeadSha,
+              CHANGED_FILES_FILE: changedFilesFile,
+              RUNNER_TEMP: runnerTemp,
+              GITHUB_OUTPUT: githubOutputFile,
+              GITHUB_ACTION_PATH: REPOSITORY_ROOT,
+            },
+          },
+        );
+
+        expect(fs.readFileSync(changedFilesFile, "utf8").trim().split("\n")).toEqual([
+          "src/feature.tsx",
+        ]);
+        const githubOutput = fs.readFileSync(githubOutputFile, "utf8");
+        expect(githubOutput).toContain(`sha=${mergeParentSha}`);
+        expect(githubOutput).toContain("source=merge-parent");
       } finally {
         fs.rmSync(fixtureRoot, { recursive: true, force: true });
       }
@@ -380,7 +484,10 @@ describe("GitHub Action contract", () => {
     // merge-base, and forwarded via REACT_DOCTOR_BASE_SHA (a branch name won't
     // resolve in a shallow PR checkout).
     expect(baseStep).toContain("github.event_name == 'pull_request'");
-    expect(baseStep).toContain("BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(baseStep).toContain("EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(baseStep).toContain("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
+    expect(baseStep).toContain('MERGE_HEAD_SHA="$(git -C "$INPUT_DIRECTORY" rev-parse HEAD^2');
+    expect(baseStep).toContain('BASE_SHA="$(git -C "$INPUT_DIRECTORY" rev-parse HEAD^1');
     expect(baseStep).toContain(
       'git -C "$INPUT_DIRECTORY" fetch --no-tags --depth=1 origin "$BASE_SHA"',
     );
@@ -390,7 +497,8 @@ describe("GitHub Action contract", () => {
     // through to the API. The diff itself stays guarded against shallow misses.
     expect(baseStep).toContain('origin "$BASE_SHA" 2>/dev/null || true');
     expect(baseStep).not.toContain("FETCHED");
-    expect(scanStep).toContain("REACT_DOCTOR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(scanStep).toContain("REACT_DOCTOR_BASE_SHA: ${{ steps.base.outputs.sha }}");
+    expect(scanStep).toContain("REACT_DOCTOR_ACTION_BASE_SOURCE: ${{ steps.base.outputs.source }}");
   });
 
   it("posts inline review comments anchored to changed diff lines", () => {

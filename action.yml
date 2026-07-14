@@ -119,8 +119,9 @@ runs:
           react-doctor-scan-cache-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve-version.outputs.resolved }}-
           react-doctor-scan-cache-${{ runner.os }}-${{ runner.arch }}-
 
-    # Resolve the PR's changed files LOCALLY first: fetch the base commit (also
-    # needed for baseline mode), then derive the changed set with `git diff`.
+    # Resolve the PR's changed files LOCALLY first: choose the base commit,
+    # fetch it when needed for baseline mode, then derive the changed set with
+    # `git diff`.
     # Faster than the GitHub API, no API rate limit, and works on forks where
     # `pulls.listFiles` can be denied — which otherwise loses the diff fast path
     # to a full scan. The `pr-files` step below is the API fallback, used only
@@ -130,9 +131,25 @@ runs:
       shell: bash
       env:
         INPUT_DIRECTORY: ${{ inputs.directory }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         CHANGED_FILES_FILE: ${{ runner.temp }}/react-doctor-changed-files.txt
       run: |
+        # actions/checkout defaults to GitHub's synthetic PR merge ref. Its
+        # first parent is the exact base tree the checked-out result was merged
+        # onto, while the event base SHA can lag behind a regenerated merge ref.
+        # Verify the second parent before trusting that topology; head and
+        # shallow checkouts keep the event base fallback.
+        BASE_SHA="$EVENT_BASE_SHA"
+        BASE_SOURCE="event"
+        if MERGE_HEAD_SHA="$(git -C "$INPUT_DIRECTORY" rev-parse HEAD^2 2>/dev/null)" &&
+          [ "$MERGE_HEAD_SHA" = "$PR_HEAD_SHA" ] &&
+          BASE_SHA="$(git -C "$INPUT_DIRECTORY" rev-parse HEAD^1 2>/dev/null)"; then
+          BASE_SOURCE="merge-parent"
+        fi
+        echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+        echo "source=$BASE_SOURCE" >> "$GITHUB_OUTPUT"
+
         # Best-effort fetch of the PR base commit so react-doctor can read base
         # file content and resolve the merge-base for baseline (PR-introduced-
         # issues-only) mode. Depth 1 covers the standard merge-ref checkout (base
@@ -247,9 +264,9 @@ runs:
         PACKAGE_SPEC: ${{ steps.resolve-version.outputs.spec }}
         CACHEABLE: ${{ steps.resolve-version.outputs.cacheable }}
         CHANGED_FILES_FROM: ${{ steps.base.outputs.path || steps.pr-files.outputs.path }}
-        # Forwarded so baseline mode reads base content against a fetched SHA
-        # (branch names rarely resolve in a shallow PR checkout). Empty off PRs.
-        REACT_DOCTOR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # Forwarded so baseline mode reads the same base content used to select
+        # changed files. Empty off PRs and for full-scope PR scans.
+        REACT_DOCTOR_BASE_SHA: ${{ steps.base.outputs.sha }}
         RUNNER_TEMP: ${{ runner.temp }}
         # Write the on-disk scan caches (per-file lint cache, supply-chain cache)
         # to a stable path the scan-cache step persists across runs — not the
@@ -265,6 +282,7 @@ runs:
         REACT_DOCTOR_ACTION_COMMENT: ${{ inputs.comment }}
         REACT_DOCTOR_ACTION_REVIEW_COMMENTS: ${{ inputs.review-comments }}
         REACT_DOCTOR_ACTION_VERSION: ${{ inputs.version }}
+        REACT_DOCTOR_ACTION_BASE_SOURCE: ${{ steps.base.outputs.source }}
       run: |
         REPORT_FILE="${RUNNER_TEMP:-/tmp}/react-doctor-report-${GITHUB_RUN_ID:-$$}.json"
         echo "report-file=$REPORT_FILE" >> "$GITHUB_OUTPUT"

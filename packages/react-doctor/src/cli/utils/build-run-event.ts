@@ -14,7 +14,11 @@ import type {
 import { buildRuleBlastRadii } from "./diagnostic-grouping.js";
 import { hasLintHardFailure } from "./has-lint-hard-failure.js";
 import { isInspectResultComplete } from "./is-inspect-result-complete.js";
-import { ACTION_INPUT_ENVIRONMENT_VARIABLES, detectRunnerOs } from "./is-ci-environment.js";
+import {
+  ACTION_INPUT_ENVIRONMENT_VARIABLES,
+  detectGithubActionBaseSource,
+  detectRunnerOs,
+} from "./is-ci-environment.js";
 import { summarizeRuleFirings } from "./record-scan-metrics.js";
 import { isValidBlockingLevel } from "./resolve-blocking-level.js";
 import { isCacheGloballyDisabled } from "./scan-result-cache.js";
@@ -460,6 +464,7 @@ const buildActionAttributes = (): RunEventAttributes => {
     comment: readEnvBoolean(ACTION_INPUT_ENVIRONMENT_VARIABLES.comment),
     reviewComments: readEnvBoolean(ACTION_INPUT_ENVIRONMENT_VARIABLES.reviewComments),
     versionPin: resolveVersionPin(process.env[ACTION_INPUT_ENVIRONMENT_VARIABLES.version]),
+    baseSource: detectGithubActionBaseSource(),
   });
 };
 

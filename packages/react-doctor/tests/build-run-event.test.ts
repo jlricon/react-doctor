@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Diagnostic, InspectResult, ProjectInfo } from "@react-doctor/core";
 import { buildRunEventAttributes } from "../src/cli/utils/build-run-event.js";
 import type { RunEventInput } from "../src/cli/utils/build-run-event.js";
-import { ACTION_INPUT_ENVIRONMENT_VARIABLES } from "../src/cli/utils/is-ci-environment.js";
+import {
+  ACTION_INPUT_ENVIRONMENT_VARIABLES,
+  GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE,
+} from "../src/cli/utils/is-ci-environment.js";
 
 // Cleared per test so the host CI environment can't leak into the CI/action
 // attribute assertions.
@@ -13,6 +16,7 @@ const ENV_VARS = [
   "RUNNER_OS",
   "REACT_DOCTOR_GITHUB_ACTION",
   "REACT_DOCTOR_NO_CACHE",
+  GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE,
   ...Object.values(ACTION_INPUT_ENVIRONMENT_VARIABLES),
 ] as const;
 
@@ -456,6 +460,18 @@ describe("buildRunEventAttributes", () => {
     expect(buildRunEventAttributes(baseInput({ result: buildResult() }))["action.versionPin"]).toBe(
       "local",
     );
+  });
+
+  it("records the Action baseline source and drops unknown values", () => {
+    process.env[GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE] = "merge-parent";
+    expect(buildRunEventAttributes(baseInput({ result: buildResult() }))["action.baseSource"]).toBe(
+      "merge-parent",
+    );
+
+    process.env[GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE] = "unexpected";
+    expect(
+      buildRunEventAttributes(baseInput({ result: buildResult() }))["action.baseSource"],
+    ).toBeUndefined();
   });
 
   it("records lint.droppedFileCount when present and drops it when absent", () => {

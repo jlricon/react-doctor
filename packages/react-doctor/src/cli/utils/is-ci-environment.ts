@@ -46,6 +46,15 @@ const CI_PROVIDER_BY_ENVIRONMENT_VARIABLE: ReadonlyArray<readonly [string, strin
 // the value is the action ref.
 export const GITHUB_ACTION_MARKER_ENVIRONMENT_VARIABLE = "REACT_DOCTOR_GITHUB_ACTION";
 
+export const GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE = "REACT_DOCTOR_ACTION_BASE_SOURCE";
+
+const GITHUB_ACTION_BASE_SOURCES = new Set(["event", "merge-parent"]);
+
+export const detectGithubActionBaseSource = (): string | null => {
+  const baseSource = process.env[GITHUB_ACTION_BASE_SOURCE_ENVIRONMENT_VARIABLE]?.trim();
+  return baseSource && GITHUB_ACTION_BASE_SOURCES.has(baseSource) ? baseSource : null;
+};
+
 // Action inputs the CLI can't otherwise see (they're handled in `action.yml`
 // steps, not passed as flags). The official action forwards them as these env
 // vars so the wide event can record how the action was configured. Exported so
